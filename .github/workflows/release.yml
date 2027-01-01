@@ -31,7 +31,7 @@ jobs:
           interface=$(toc Interface)
 
           for file in Skadacfi/*.toc; do
-            tr -d '\r' < "$file" | grep -qxF "## Version: $version" || { echo "::error::$file has another version than $version"; exit 1; }
+            grep -qxF "## Version: $version" < <(tr -d '\r' < "$file") || { echo "::error::$file has another version than $version"; exit 1; }
           done
           command -v luac5.1 > /dev/null || { sudo apt-get update -qq; sudo apt-get install -qq lua5.1; }
           luac5.1 -p Skadacfi/core.lua
