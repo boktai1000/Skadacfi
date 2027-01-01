@@ -1,0 +1,52 @@
+# Publishes a release that instawow can install whenever the version in Skadacfi_Forever.toc is new.
+# For a new version: change "## Version:" in the three .toc files and add a section to CHANGELOG.md.
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the addon and publish a new version
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          toc() { tr -d '\r' < Skadacfi/Skadacfi_Forever.toc | sed -n "s/^## $1: *//p"; }
+          version=$(toc Version)
+          interface=$(toc Interface)
+
+          for file in Skadacfi/*.toc; do
+            tr -d '\r' < "$file" | grep -qxF "## Version: $version" || { echo "::error::$file has another version than $version"; exit 1; }
+          done
+          command -v luac5.1 > /dev/null || { sudo apt-get update -qq; sudo apt-get install -qq lua5.1; }
+          luac5.1 -p Skadacfi/core.lua
+
+          if gh release view "$version" > /dev/null 2>&1; then
+            echo "$version is already published."
+            exit 0
+          fi
+          awk -v v="## $version" '$0 == v {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > "$RUNNER_TEMP/notes.md"
+          grep -q . "$RUNNER_TEMP/notes.md" || { echo "::error::CHANGELOG.md has no section \"## $version\""; exit 1; }
+
+          cp LICENSE Skadacfi/
+          zip -q -X -r "$RUNNER_TEMP/Skadacfi-$version.zip" Skadacfi
+          jq -n --arg v "$version" --argjson i "$interface" \
+            '{releases: [{name: "Skadacfi", version: $v, filename: "Skadacfi-\($v).zip", nolib: false, metadata: [{flavor: "forever", interface: $i}]}]}' \
+            > "$RUNNER_TEMP/release.json"
+          gh release create "$version" "$RUNNER_TEMP/Skadacfi-$version.zip" "$RUNNER_TEMP/release.json" \
+            --target "$GITHUB_SHA" --latest --title "$version" --notes-file "$RUNNER_TEMP/notes.md"
